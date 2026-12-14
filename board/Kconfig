@@ -255,6 +255,14 @@ menu "Device Support"
 		help
 		  Say Y if you want to include arm32 support for Samsung Galaxy S2 (GT-I9100)
 
+	config SAMSUNG_SC03E
+		bool "Support for Samsung Galaxy S III alpha (SC-03E)"
+		default n
+		depends on EXYNOS_4412
+		help
+		  Say Y if you want to include arm32 support for the NTT docomo
+		  Samsung Galaxy S III alpha (SC-03E, Exynos 4412, 720x1280)
+
 	config SAMSUNG_J1XLTE
 		bool "Support for Samsung Galaxy J1 (2016)"
 		default n
@@ -414,12 +422,14 @@ menu "Device Specific Addresses"
 	config TEXT_BASE
 		hex "UniLoader Text Base"
 		default 0x40008000 if SAMSUNG_I9100
+		default 0x48000000 if SAMSUNG_SC03E
 		default 0x20008000 if SAMSUNG_J1XLTE
 		default 0x0
 
 	config PAYLOAD_ENTRY
 		hex "Payload Entry Address"
 		default 0x41000000 if SAMSUNG_I9100
+		default 0x40001000 if SAMSUNG_SC03E
 		default 0x24000000 if SAMSUNG_J1XLTE
 		default 0x50000000 if NOTHING_TETRIS
 		default 0x050000000 if SAMSUNG_J4LTE
@@ -429,6 +439,7 @@ menu "Device Specific Addresses"
 	config RAMDISK_ENTRY
 		hex "Ramdisk Entry Address"
 		default 0x42000000 if SAMSUNG_I9100
+		default 0x42000000 if SAMSUNG_SC03E
 		default 0x22000000 if SAMSUNG_J1XLTE
 		default 0x40000000 if NOTHING_TETRIS
 		default 0x51100000 if VOLLA_ALGIZ

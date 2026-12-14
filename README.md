@@ -1,77 +1,24 @@
-# uniLoader for Samsung Galaxy S2 GT-I9100
+# uniLoader for Samsung Galaxy S III alpha (SC-03E / Exynos 4412)
 
-ARMv7 loader for the international Exynos4210 Galaxy S2. It embeds XNU,
-generates Apple boot arguments/device tree, and transfers control from Samsung's
-kernel boot path. Companion XNU snapshot: **MALI34, 2026-11-01** (kernel remains MALI33).
+Companion ARMv7 bootstrap loader for [xnu-SC03E](../xnu-SC03E), bringing the NTT docomo Samsung Galaxy S III alpha (`SC-03E`, `MACH_M3_JPN_DCM`, Exynos 4412 Quad Cortex-A9, 2 GiB RAM, 720×1280 HD Super AMOLED S6E8AA0 MIPI-DSI, Mali-400 MP4) to full feature parity with `uniloader-S2I9100` (Wave 38A-2 / Stage 4).
 
-Published branch: [kernel86-64/uniloader, i9100](https://github.com/kernel86-64/uniloader/tree/i9100).
-Companion kernel: [kernel86-64/xnu-i9100, i9100-source](https://github.com/kernel86-64/xnu-i9100/tree/i9100-source).
+## Hardware Map & Key Differences from GT-I9100 (Exynos 4210)
+- **DRAM & Framebuffer Carveout**: `CONFIG_XNU_PHYS_BASE=0x40000000`, `CONFIG_XNU_MEMSIZE=0x1EB00000` (491 MiB: `0x40000000..0x5EB00000`), ending cleanly below S-Boot's live 720×1280 ARGB8888 scanout (`s3cfb.bootloaderfb=0x5EC00000..0x5EF84000`). Warm-reset persistent forensic/panic page lives at `0x5F000000`.
+- **Display Policy**: Adopt-don't-drive over FIMD0 (`0x11C00000`) -> MIPI-DSIM0 (`0x11C80000`) -> S6E8AA0 in continuous RGB Video Mode. Never touches `0x11C001A4` (I80 trigger) or LD9040 SPI.
+- **USB OTG CDC ACM (`0x12480000`)**: Exynos 4412 USB2 PHY (`SYSREG+0x21C=0`, `PMU+0x704|=1`, `PHYCLK=0x5`, `PHYPWR&=~0x29`, `PHYRST=0x7->0`), enumerating as `VID 0x0525 PID 0xA4A7`, serial `SC03E-OS7`.
+- **iOS 7.1.2 Userland (`11D257`)**: Boots with `ios7lab_vmabi=1 i9100control=1 i9100panicrecovery=1` and Apple DeviceTree `/chosen/display-scale = uint32(2)` (`360×640` pt `@2x` = native `720×1280` px).
+- **Safe Dual-Partition Deployment**: Packaged as an Android v0 image (`out/boot.img`, `<= 8 MiB`, `kaddr=0x40008000`) for `RECOVERY` (`/dev/block/mmcblk0p9`), leaving stock Android `BOOT` (`/dev/block/mmcblk0p8`) completely untouched.
 
-Based on [kOtusin/uniLoader](https://github.com/kOtusin/uniloader) and
-[ivoszbg/uniLoader](https://github.com/ivoszbg/uniLoader). Original GPLv2
-[license](LICENSE), [provenance](PROVENANCE.json), [source manifest](SOURCE_MANIFEST.json)
-and [upstream README](Documentation/README.upstream.md) are retained.
-
-## One-command build
-
-Use macOS, Apple Command Line Tools with classic ld64, Python 3, make and
-`arm-none-eabi-gcc`/binutils. Verified development versions: Apple clang 21.0.0
-and GCC 16.2.0. Linux paths are inherited and unverified. Clone the sources into
-sibling directories, then build from `uniloader`:
+## Build
 
 ```sh
-git clone --branch i9100-source https://github.com/kernel86-64/xnu-i9100.git xnu
-git clone --branch i9100 https://github.com/kernel86-64/uniloader.git uniloader
-cd uniloader
+python3 scripts/build-sc03e.py --xnu ../xnu-SC03E --jobs 6 --mali-gl-shim --perf-strip --input-test
 ```
 
-Run:
+Outputs `out/zImage`, `out/boot.img`, `out/mach_kernel`, `out/mach_kernel.sys`, `out/assym.s`, and `out/manifest.json` (plus `out/boot.tar` / `out/zImage.tar` with `--archives`).
+
+## Live Control & Screen Capture (Linux Host)
 
 ```sh
-python3 scripts/build-i9100.py --xnu ../xnu --jobs 4
+python3 scripts/sc03e/forensic-session.py --frame2-out out/screen.png ping status root-status threads
 ```
-
-Default outputs in `out/`: raw **`zImage`**, matching **`mach_kernel.sys`** and
-**`assym.s`**, and **`manifest.json`** with hashes, kernel UUID/entry and source
-identity. Keep these together for debugging. The build generates a minimal
-Apple device tree with `chosen/display-scale` as native uint32 1, creates an
-empty ramdisk, selects `i9100_defconfig`, and rebuilds the loader. It replaces
-the generated `.config`. The kernel entry comes from `LC_UNIXTHREAD` rather
-than the stale configuration fallback offset.
-
-Use `--skip-kernel` only with an already built, matching kernel and symbols.
-`--archives` additionally creates `boot.img`, `zImage.tar` and `boot.tar`.
-Default raw builds leave any previously generated archives untouched; select
-artifacts from the current manifest. No rootfs or Apple shared cache is embedded.
-
-## Device status
-
-HUD32 keeps only GPU, BAT and LIVE IRQ in the runtime overlay, with one extra
-GPU detail row on failure. It retains the GPU31 self-test and input/trace path.
-
-The phone boots iOS 7 with working touch and a software display path. Home and
-running-kernel charger services are enabled. Complete charging and long-term
-stability remain unverified; random SpringBoard exits and limited speed persist.
-Mali hardware tests confirm clear/geometry and PP0 texture upload/sample/update.
-GPU31 fixes a clear-color channel swap exposed by GPU30's first alpha blend;
-the corrected blend and all4 PP passed on the phone. The new MALI33 userspace
-transport/client is separate. MALI34 corrects the rootfs installer to register its
-one-shot job in the embedded XPC cache after the user reported U0/0. Keep the
-existing MALI33 kernel and replace only the rootfs; phone confirmation is pending. iOS GLES/EAGL and
-GPU-accelerated SpringBoard are not implemented.
-
-For Download Mode, the raw artifact can be flashed with the existing command:
-
-```sh
-heimdall flash --KERNEL out/zImage
-```
-
-This build tool does not flash a device. It targets **GT-I9100 only**; recovery,
-powered-off charging, audio, radios and suspend/resume are not implemented or
-verified. See the sibling XNU repository's `docs/GT-I9100.md` for board notes.
-Source publication is separate from a combined binary release: component
-licenses, including the XNU port's GPL thermistor data, need review before
-redistributing a built kernel. No Apple userspace, SDKs, firmware or rootfs is
-included here.
-
-GPU and related development reports: [progress archive](docs/progress/README.md).

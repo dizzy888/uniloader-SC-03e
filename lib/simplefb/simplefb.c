@@ -255,7 +255,7 @@ static int simplefb_probe(void *data)
 {
 	fb_info = data;
 
-#ifndef CONFIG_SAMSUNG_I9100
+#if !defined(CONFIG_SAMSUNG_I9100) && !defined(CONFIG_SAMSUNG_SC03E)
 	clean_fbmem((char*)fb_info->address, fb_info->width, fb_info->height,
 		 fb_info->stride);
 #endif

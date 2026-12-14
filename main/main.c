@@ -35,6 +35,10 @@ void main(void* dt, void* kernel, void* ramdisk)
 	extern void i9100_standalone_charge_gate(void);
 	i9100_capture_boot_source();
 	i9100_standalone_charge_gate();
+#elif defined(CONFIG_SAMSUNG_SC03E)
+	/* No standalone charger gate: MAX77693 charges autonomously. */
+	extern void i9100_capture_boot_source(void);
+	i9100_capture_boot_source();
 #endif
 	i9100_boot_charge_stage(1);
 	early_console_init();
@@ -73,7 +77,8 @@ void main(void* dt, void* kernel, void* ramdisk)
 			       boot_reg_r1, boot_reg_r2);
 		}
 
-#if !defined(CONFIG_QEMU_BOARD_VIRT_ARM) && !defined(CONFIG_SAMSUNG_I9100)
+#if !defined(CONFIG_QEMU_BOARD_VIRT_ARM) && !defined(CONFIG_SAMSUNG_I9100) && \
+    !defined(CONFIG_SAMSUNG_SC03E)
 		/* BRING-UP (J1): probe physical DRAM windows left free by
 		 * S-Boot.  Not valid on QEMU virt - those addresses are
 		 * outside the 0x40000000 RAM and would abort. */

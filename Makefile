@@ -372,6 +372,12 @@ ifeq ($(dot-config),1)
 # oldconfig if changes are detected.
 -include include/config/auto.conf.cmd
 
+# SC-03E uses pure-integer EABI helpers (lib/unic/eabi-div.c) so soft-float
+# code links cleanly with arm-linux-gnueabihf without pulling VFP libgcc.
+ifeq ($(CONFIG_SAMSUNG_SC03E),y)
+LIBGCC :=
+endif
+
 # To avoid any implicit rule to kick in, define an empty command
 $(KCONFIG_CONFIG) include/config/auto.conf.cmd: ;
 

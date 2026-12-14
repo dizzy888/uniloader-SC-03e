@@ -27,6 +27,16 @@
 
 #define ENGINE_SZ	0x300
 
+/* Upper half of the early diagnostic paint window.  j1xlte/i9100 paint
+ * into 0x57Exxxxx; SC-03E paints inside the live S-Boot scanout at
+ * 0x5EC00000 (720x1280x4) so every bar lands on the panel and never on
+ * RAM that later holds the staged payload. */
+#ifdef CONFIG_SAMSUNG_SC03E
+#define PAINT_BASE_HI	0x5EC0
+#else
+#define PAINT_BASE_HI	0x57E0
+#endif
+
 .section .text.header
 .globl zimg_header
 zimg_header:
@@ -40,8 +50,16 @@ zimg_header:
 	mov	r0, r0
 	b	1f			@ branch over the magic (@0x20 -> 0x40)
 	.word	0x016f2818		@ ARM linux zImage magic @0x24
+#ifdef CONFIG_SAMSUNG_SC03E
+	/* SC-03E S-Boot sizes the image from the stock-zImage offsets at
+	 * 0x28/0x2C (start 0, end = total size incl. payload); absolute
+	 * addresses made it fall back to the previous kernel. */
+	.word	0			@ start offset @0x28
+	.word	_image_size		@ end offset @0x2c
+#else
 	.word	0x40008000		@ start address @0x28 (standard Exynos load address)
 	.word	_image_end_phys		@ end address @0x2c (exact DRAM end)
+#endif
 	.word	0x04030201		@ little-endian flag @0x30
 	.space	0x0c			@ pad; entry lands on the 64B line @0x40
 1:
@@ -75,14 +93,14 @@ _start:
 	mov	r1, #0
 	mcr	p15, 4, r1, c2, c0, 2	/* HTTBCR = 0 */
 	movw	r2, #0x5000		/* keep painting - now in magenta slot */
-	movt	r2, #0x57E6
+	movt	r2, #(PAINT_BASE_HI + 0x6)
 	movw	r3, #0x00FF
 	movt	r3, #0xFFFF
 	ldr	r1, =entered_hyp
 	mov	r3, #1
 	str	r3, [r1]
 	movw	r2, #0x5000
-	movt	r2, #0x57E6
+	movt	r2, #(PAINT_BASE_HI + 0x6)
 	movw	r3, #0x00FF
 	movt	r3, #0xFFFF
 	mov	r1, #2400
@@ -108,7 +126,7 @@ _start:
 	 * A visible bar proves execution and identifies the live scanout.
 	 * No bar at all => our code never executed.                    */
 	movw	r0, #0x8000
-	movt	r0, #0x57E1
+	movt	r0, #(PAINT_BASE_HI + 0x1)
 	movw	r1, #0xFF00
 	movt	r1, #0xFF00		/* green 0xFF00FF00 */
 	bl	paint
@@ -121,7 +139,7 @@ _start:
 	/* B: BLUE @fb+0x1B000 = delta==0 (loaded at TEXT_BASE),
 	 * MAGENTA = delta!=0 (S-Boot used another address). */
 	movw	r0, #0xA000
-	movt	r0, #0x57E1
+	movt	r0, #(PAINT_BASE_HI + 0x1)
 	cmp	r9, #0
 	bne	41f
 	movw	r1, #0x00FF
@@ -134,7 +152,7 @@ _start:
 	/* ---- sanitize CPU state ---- */
 	/* C0: TEAL @fb+0x36000 = entering sanitize. */
 	movw	r0, #0xC000
-	movt	r0, #0x57E1
+	movt	r0, #(PAINT_BASE_HI + 0x1)
 	movw	r1, #0x8080
 	movt	r1, #0xFF00		/* teal 0xFF008080 */
 	bl	paint
@@ -148,7 +166,7 @@ _start:
 
 	/* C: CYAN @fb+0x51000 = sanitize survived. */
 	movw	r0, #0x6000
-	movt	r0, #0x57E5
+	movt	r0, #(PAINT_BASE_HI + 0x5)
 	movw	r1, #0xFFFF
 	movt	r1, #0xFF00		/* cyan 0xFF00FFFF */
 	bl	paint
@@ -256,7 +274,7 @@ eng2:
 	/* ---- common path ---- */
 5:	/* D: WHITE @fb+0x11E000 = relocation done (both paths). */
 	movw	r0, #0xE000
-	movt	r0, #0x57E1
+	movt	r0, #(PAINT_BASE_HI + 0x1)
 	movw	r1, #0xFFFF
 	movt	r1, #0xFFFF
 	bl	paint
@@ -278,7 +296,7 @@ eng2:
 
 	/* E: GRAY @fb+0x120000 = bss cleared. */
 	movw	r0, #0x2000
-	movt	r0, #0x57E2
+	movt	r0, #(PAINT_BASE_HI + 0x2)
 	movw	r1, #0x8080
 	movt	r1, #0xFF80
 	bl	paint
@@ -317,7 +335,7 @@ paint:
  */
 ENTRY(fb_mark_asm)
 	movw	r2, #0x5000
-	movt	r2, #0x57E0
+	movt	r2, #(PAINT_BASE_HI + 0x0)
 	add	r0, r0, r2		/* r0 is already a FB byte offset */
 	b	paint
 END(fb_mark_asm)

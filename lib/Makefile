@@ -10,6 +10,7 @@ lib-y += console/console.o
 
 # unic (neatlibc still temporarily resides)
 lib-y += unic/string.o
+lib-$(CONFIG_SAMSUNG_SC03E) += unic/eabi-div.o
 
 lib-$(CONFIG_LIBFDT) += \
 	libfdt/fdt.o \

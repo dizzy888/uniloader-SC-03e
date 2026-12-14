@@ -529,7 +529,7 @@ static unsigned int j1_xnu_entry_offset(unsigned int load_pa,
 	return def;
 }
 
-#ifdef CONFIG_SAMSUNG_I9100
+#if defined(CONFIG_SAMSUNG_I9100) || defined(CONFIG_SAMSUNG_SC03E)
 #include <main/i9100-previous-boot.h>
 #include <main/i9100-boot-source.h>
 #endif
@@ -563,7 +563,7 @@ void arch_load_kernel_xnu(void *kernel, void *dt, void *ramdisk)
 	printk(KERN_INFO, "xnu: SD boot not available, using payload\n");
 #endif
 	stage_payloads(&kernel, &dt, &ramdisk);
-#ifdef CONFIG_SAMSUNG_I9100
+#if defined(CONFIG_SAMSUNG_I9100) || defined(CONFIG_SAMSUNG_SC03E)
 	*(volatile unsigned int *)0x10020818 = 0x77660002U;
 #endif
 	printk(KERN_INFO, "xnu: staged payload at %08x\n", (unsigned int)kernel);
@@ -835,7 +835,7 @@ if ((unsigned int)(p - cs) + clen > cs_size)
 		}
 		printk(KERN_INFO, "xnu: decoded %u bytes to 0x%08x\n", ksize, load_pa);
 		i9100_boot_charge_stage(5);
-#ifdef CONFIG_SAMSUNG_I9100
+#if defined(CONFIG_SAMSUNG_I9100) || defined(CONFIG_SAMSUNG_SC03E)
 		*(volatile unsigned int *)0x10020818 = 0x77660003U;
 #endif
 	}
@@ -1120,7 +1120,9 @@ if ((unsigned int)(p - cs) + clen > cs_size)
 	ba->Video.v_height = CONFIG_XNU_FB_HEIGHT;
 	ba->Video.v_depth = 32;
 
-#ifdef CONFIG_SAMSUNG_I9100
+#if defined(CONFIG_SAMSUNG_I9100) || defined(CONFIG_SAMSUNG_SC03E)
+	/* SC-03E keeps the I9100 real-hardware machine tag so the shared
+	 * kernel drivers take their hardware paths (Mali/Power gate on it). */
 	extern int i9100_is_real_hardware(void);
 	ba->machineType = i9100_is_real_hardware() ? 0xDC4 : 0;
 #else
@@ -1128,7 +1130,7 @@ if ((unsigned int)(p - cs) + clen > cs_size)
 #endif
 	ba->deviceTreeP = (void *)(dt_pa - phys_base + virt_base);
 	ba->deviceTreeLength = dtsize;
-#ifdef CONFIG_SAMSUNG_I9100
+#if defined(CONFIG_SAMSUNG_I9100) || defined(CONFIG_SAMSUNG_SC03E)
 	printk(KERN_INFO,"i9100: previous boot DT=%u flags=%x reason=%08x pc=%08x\n",
 	    i9100_previous_boot_patch((void *)dt_pa,dtsize,&i9100_previous_boot),
 	    i9100_previous_boot.valid,i9100_previous_boot.inform7,i9100_previous_boot.pc);
@@ -1149,7 +1151,7 @@ if ((unsigned int)(p - cs) + clen > cs_size)
         }
     }
 #endif
-#ifdef CONFIG_SAMSUNG_I9100
+#if defined(CONFIG_SAMSUNG_I9100)
 	/* Preserve the bootloader's board revision, not boot_args.Revision (ABI).
 	 * The XNU power driver must select MAX8997 versus MAX8922 correctly. */
 	extern unsigned int i9100_hw_revision;
@@ -1216,12 +1218,17 @@ if ((unsigned int)(p - cs) + clen > cs_size)
 			i9100_boot_charge_stage(6);
 
 			printk(KERN_INFO, "xnu: waiting for host before handoff\n");
+#ifdef CONFIG_SAMSUNG_SC03E
+			/* Do not stall boot: the kernel CDC re-enumerates anyway. */
+			usbcdc4210_wait_host(3000);
+#else
 			usbcdc4210_wait_host(30000);
+#endif
 			printk(KERN_INFO, "xnu: jumping to %08x now\n",
 			       load_pa + entry_off);
 		}
 #endif
-#ifdef CONFIG_SAMSUNG_I9100
+#if defined(CONFIG_SAMSUNG_I9100) || defined(CONFIG_SAMSUNG_SC03E)
 		*(volatile unsigned int *)0x10020818 = 0x77660004U;
 		__asm__ __volatile__("dsb sy" ::: "memory");
 #endif

@@ -59,8 +59,8 @@ menu "Drivers"
 		  this off so the panel console stays the only sink.
 
 	config EXYNOS_CDCACM4210
-		bool "Polling DWC2 CDC ACM console for Exynos 4210"
-		depends on SAMSUNG_I9100
+		bool "Polling DWC2 CDC ACM console for Exynos 4210/4412"
+		depends on SAMSUNG_I9100 || SAMSUNG_SC03E
 		default n
 		help
 		  Say Y to bring up the GT-I9100 OTG controller as a CDC ACM

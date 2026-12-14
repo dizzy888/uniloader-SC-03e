@@ -29,7 +29,9 @@
 #include "../../board/samsung/i9100-charge-control.h"
 #include "../../board/samsung/i9100-charge-report.h"
 #include "../../board/samsung/i9100-charge-usb-session.h"
+#ifdef I9100_STANDALONE_CHARGE_BUILD
 #include "../../board/samsung/i9100-charge-aux.h"
+#endif
 #ifndef I9100_CONTROL_TAG
 #define I9100_CONTROL_TAG "0000000000000000"
 #endif
@@ -255,18 +257,31 @@ static const uint8_t qual_desc[] = {
 };
 
 static const uint8_t str0[] = { 4, 3, 0x09, 0x04 };
+#if defined(CONFIG_SAMSUNG_SC03E)
+static const uint8_t str1[] = {
+	34, 3, 'S',0,'C',0,'-',0,'0',0,'3',0,'E',0,' ',0,
+	'u',0,'n',0,'i',0,'L',0,'o',0,'a',0,'d',0,'e',0,'r',0
+};
+#else
 static const uint8_t str1[] = {
 	32, 3, 'i',0,'9',0,'1',0,'0',0,'0',0,' ',0,
 	'u',0,'n',0,'i',0,'L',0,'o',0,'a',0,'d',0,'e',0,'r',0
 };
+#endif
 static const uint8_t str2[] = {
 	24, 3, 'U',0,'S',0,'B',0,' ',0,'C',0,'D',0,'C',0,' ',0,
 	'L',0,'O',0,'G',0
 };
+#if defined(CONFIG_SAMSUNG_SC03E)
+static const uint8_t str3[] = {
+	20, 3, 'S',0,'C',0,'0',0,'3',0,'E',0,'-',0,'O',0,'S',0,'7',0
+};
+#else
 static const uint8_t str3[] = {
 	24, 3, 'S',0,'2',0,'I',0,'9',0,'1',0,'0',0,'0',0,'-',0,
 	'O',0,'S',0,'6',0
 };
+#endif
 static const uint8_t str3_charge[] = {
  24,3,'S',0,'2',0,'I',0,'9',0,'1',0,'0',0,'0',0,'-',0,'C',0,'2',0,'4',0
 };
@@ -360,6 +375,15 @@ static unsigned charge_delay_quanta;
 
 static void udelay(unsigned int us)
 {
+#if defined(CONFIG_SAMSUNG_SC03E)
+	/* Uncached ARMv7 (I/C/M=0): ~16 loop iterations ~= 1 us on Exynos 4412. */
+	volatile unsigned int i;
+
+	while (us--) {
+		for (i = 0; i < 16; i++)
+			__asm__ __volatile__("nop");
+	}
+#else
 	/* ~1.2GHz A9: rough spin; bounded so it can never hang */
 	volatile unsigned int i;
 
@@ -370,6 +394,7 @@ static void udelay(unsigned int us)
 		 * CSRST/FIFO waits as well as a single longer PHY delay. */
 		if(++charge_delay_quanta==1000U){charge_delay_quanta=0;i9100_boot_charge_service();}
 	}
+#endif
 }
 
 static int bounded_wait(volatile uint32_t *reg, uint32_t mask,
@@ -383,8 +408,112 @@ static int bounded_wait(volatile uint32_t *reg, uint32_t mask,
 	return -1;
 }
 
+#if defined(CONFIG_SAMSUNG_SC03E)
+/* SC-03E MAX77693 MUIC (I2C slave 0x25 on GPM2[0]=SDA, GPM2[1]=SCL, GPIO2+0x2A0):
+ * route D+/D- analog switch to AP_USB (CTRL1=0x09, CTRL2 CPEn=1/LOWPWD=0) so
+ * non-Download boots enumerate on the host USB port immediately. */
+static void sc03e_muic_lo(volatile uint32_t *g, unsigned pin)
+{
+	g[1] &= ~(1u << pin);
+	g[0] = (g[0] & ~(15u << (pin * 4))) | (1u << (pin * 4));
+}
+static void sc03e_muic_rel(volatile uint32_t *g, unsigned pin)
+{
+	g[0] &= ~(15u << (pin * 4));
+}
+static int sc03e_muic_scl_hi(volatile uint32_t *g)
+{
+	sc03e_muic_rel(g, 1);
+	for (unsigned n = 0; n < 200; n++) {
+		if (g[1] & 2u) { udelay(5); return 1; }
+		udelay(1);
+	}
+	return 0;
+}
+static int sc03e_muic_start(volatile uint32_t *g)
+{
+	sc03e_muic_rel(g, 0); udelay(5);
+	if (!sc03e_muic_scl_hi(g)) return 0;
+	sc03e_muic_lo(g, 0); udelay(5); sc03e_muic_lo(g, 1);
+	return 1;
+}
+static void sc03e_muic_stop(volatile uint32_t *g)
+{
+	sc03e_muic_lo(g, 1); sc03e_muic_lo(g, 0); udelay(5);
+	(void)sc03e_muic_scl_hi(g); sc03e_muic_rel(g, 0); udelay(5);
+}
+static int sc03e_muic_send(volatile uint32_t *g, unsigned byte)
+{
+	for (int bit = 7; bit >= 0; bit--) {
+		if (byte & (1u << bit)) sc03e_muic_rel(g, 0); else sc03e_muic_lo(g, 0);
+		udelay(5); if (!sc03e_muic_scl_hi(g)) return 0;
+		sc03e_muic_lo(g, 1); udelay(5);
+	}
+	sc03e_muic_rel(g, 0); udelay(5); if (!sc03e_muic_scl_hi(g)) return 0;
+	int ack = !(g[1] & 1u);
+	sc03e_muic_lo(g, 1); udelay(5);
+	return ack;
+}
+static int sc03e_muic_recv(volatile uint32_t *g, uint8_t *out)
+{
+	unsigned v = 0;
+	sc03e_muic_rel(g, 0);
+	for (unsigned n = 0; n < 8; n++) {
+		udelay(5); if (!sc03e_muic_scl_hi(g)) return 0;
+		v = (v << 1) | (g[1] & 1u);
+		sc03e_muic_lo(g, 1); udelay(5);
+	}
+	sc03e_muic_rel(g, 0); udelay(5); if (!sc03e_muic_scl_hi(g)) return 0;
+	sc03e_muic_lo(g, 1); sc03e_muic_rel(g, 0);
+	*out = (uint8_t)v;
+	return 1;
+}
+static int sc03e_muic_xfer(uint8_t reg, uint8_t *val, int wr)
+{
+	volatile uint32_t *g = (volatile uint32_t *)0x110002A0u;
+	uint32_t con = g[0], dat = g[1], pud = g[2];
+	sc03e_muic_rel(g, 0); sc03e_muic_rel(g, 1);
+	g[2] = (pud & ~0xfu) | 0xfu;
+	int ok = sc03e_muic_scl_hi(g);
+	if (ok) ok = sc03e_muic_start(g) && sc03e_muic_send(g, 0x4au) && sc03e_muic_send(g, reg);
+	if (ok && !wr) ok = sc03e_muic_start(g) && sc03e_muic_send(g, 0x4bu) && sc03e_muic_recv(g, val);
+	else if (ok) ok = sc03e_muic_send(g, *val);
+	sc03e_muic_stop(g);
+	g[1] = (g[1] & ~3u) | (dat & 3u);
+	g[2] = (g[2] & ~0xfu) | (pud & 0xfu);
+	g[0] = (g[0] & ~0xffu) | (con & 0xffu);
+	return ok;
+}
+static void sc03e_muic_route_ap_usb(void)
+{
+	uint8_t c1 = 0, c2 = 0, n1, n2;
+	int ok1 = sc03e_muic_xfer(0x0c, &c1, 0);
+	int ok2 = sc03e_muic_xfer(0x0d, &c2, 0);
+	if (ok1) { n1 = (uint8_t)((c1 & ~0x3fu) | 0x09u); (void)sc03e_muic_xfer(0x0c, &n1, 1); }
+	if (ok2) { n2 = (uint8_t)((c2 & ~0x05u) | 0x04u); (void)sc03e_muic_xfer(0x0d, &n2, 1); }
+	usbcdc_printk(KERN_INFO, "usbcdc: sc03e muic AP_USB c1=%02x->%02x c2=%02x->%02x (ok=%d/%d)\n",
+	       c1, ok1 ? n1 : c1, c2, ok2 ? n2 : c2, ok1, ok2);
+}
+#endif
+
 static void phy_init(void)
 {
+#if defined(CONFIG_SAMSUNG_SC03E)
+	/* Exynos 4412 USB2 PHY (vendor setup-usb-phy.c exynos_usb_dev_phy20_init
+	 * + regs-usb-phy-4212.h): enable USB_PHY_CONTROL, 24 MHz XusbXTI with
+	 * common blocks on, power up PHY0 + shared PHY1_STD, pulse resets, then
+	 * route the USB mux to Device (SYSREG+0x21C = 0). */
+	*(volatile uint32_t *)PMU_USBPHYCTRL |= 1;	/* S5P_USB_PHY_CONTROL */
+	PHYCLK = 0x5u;					/* CLKSEL_24M, COMMON_ON_N=0 */
+	PHYPWR &= ~(0x29u | (0x7u << 6));		/* PHY0 + PHY1_STD normal */
+	PHYRST |= 0x7u;					/* PHY0_SWRST_MASK */
+	udelay(20);
+	PHYRST &= ~0x7u;
+	udelay(20);
+	*(volatile uint32_t *)0x1001021C = 0;		/* EXYNOS4_USB_CFG: 0 = device */
+	udelay(100);
+	return;
+#endif
 	/* otg_phy_init(), c210/universal flavour (PHY0_SLEEP path) */
 	*(volatile uint32_t *)PMU_USBPHYCTRL |= 1;	/* USB_PHY_CTRL_EN0 */
 
@@ -1151,6 +1280,7 @@ unsigned usbcdc4210_charge_usb_active(void)
  return 0;
 }
 
+#ifdef I9100_STANDALONE_CHARGE_BUILD
 void usbcdc4210_charge_aux_session(struct i9100_charge_aux_session *out)
 {
  if(!out)return;
@@ -1167,6 +1297,7 @@ void usbcdc4210_charge_aux_session(struct i9100_charge_aux_session *out)
  out->ep0_state=charge_ep0_state;out->ep0_inflight=charge_ep0_inflight;
  out->ep0_remaining=charge_ep0_remaining;out->ep0_need_zlp=charge_ep0_need_zlp;
 }
+#endif
 
 unsigned usbcdc4210_charge_take_recovery(void)
 {
@@ -1225,6 +1356,26 @@ int usbcdc4210_wait_host(unsigned int ms)
 
 	if (!usb_ok)
 		return 0;
+#if defined(CONFIG_SAMSUNG_SC03E)
+	/* Poll EP0 tightly (every ~100 us) so High-Speed enumeration succeeds
+	 * promptly, and do not stall boot if the host has not opened ttyACM. */
+	if (!configured) {
+		usbcdc_printk(KERN_INFO, "usbcdc: not configured yet; proceeding to XNU\n");
+		return 0;
+	}
+	usbcdc_printk(KERN_INFO, "usbcdc: waiting up to %u ms for host open\n", ms);
+	for (i = 0; i < ms * 10U; i++) {
+		usbcdc_poll();
+		if (host_open)
+			break;
+		if ((i % 5000U) == 0)
+			usbcdc_printk(KERN_INFO, "usbcdc: host not open yet (%u ms)\n", i / 10U);
+		udelay(100);
+	}
+	usbcdc_printk(KERN_INFO, "usbcdc: host %s after %u ms\n",
+	       host_open ? "opened" : "did not open", i / 10U);
+	return host_open;
+#else
 	usbcdc_printk(KERN_INFO, "usbcdc: waiting up to %u ms for host open\n", ms);
 	for (i = 0; i < ms; i++) {
 		usbcdc_poll();
@@ -1237,6 +1388,7 @@ int usbcdc4210_wait_host(unsigned int ms)
 	usbcdc_printk(KERN_INFO, "usbcdc: host %s after %u ms\n",
 	       host_open ? "opened" : "did not open", i);
 	return host_open;
+#endif
 }
 
 static void usbcon_write(int level, const char *prefix, const char *msg)
@@ -1438,9 +1590,17 @@ int usbcdc4210_init(void)
 	 * the download-mode path, so a normal boot hands us a gated
 	 * block whose registers all read 0 — first boot on hardware
 	 * silently bailed right here with zero USB enumeration. */
+#if defined(CONFIG_SAMSUNG_SC03E)
+	/* Exynos 4412: NEVER read GSNPSID (0x12480040) before opening
+	 * GATE_IP_FSYS bit 13 (usbotg) and powering up the USB2 PHY, or the
+	 * clock-gated APB/AXI access stalls the bus! */
+	usbcdc_printk(KERN_INFO, "usbcdc: pre gate=%08x phyctl=%08x\n",
+	       CMU_GATE_IP_FSYS, *(volatile uint32_t *)PMU_USBPHYCTRL);
+#else
 	usbcdc_printk(KERN_INFO, "usbcdc: pre gate=%08x phyctl=%08x sid=%08x\n",
 	       CMU_GATE_IP_FSYS, *(volatile uint32_t *)PMU_USBPHYCTRL,
 	       GSNPSID);
+#endif
 	gate = CMU_GATE_IP_FSYS | GATE_FSYS_USB_DEVICE;
 	CMU_GATE_IP_FSYS = gate;
 	udelay(10);
@@ -1481,13 +1641,22 @@ int usbcdc4210_init(void)
 	 * "DMA-only" theory we had was wrong: slave is the proven path. */
 	GAHBCFG = GAHBCFG_GLBL_INTR_EN;
 
+#if defined(CONFIG_SAMSUNG_SC03E)
+	/* Exynos 4412 uses 8-bit UTMI+ (TRDT=9, PHYIF=0) per vendor s3c_udc_otg.c,
+	 * unlike Exynos 4210's 16-bit UTMI+ (TRDT=5, PHYIF=1). */
+	GUSBCFG = (1u << 30) | (1u << 14) | (0x9u << 10) | (0u << 3) | 0x7u;
+#else
 	/* S-Boot writes GUSBCFG=0x540f — FDMOD + TRDT=5 + UTMI 16-bit +
 	 * TOUTCAL=7, the exact same value. */
 	GUSBCFG = (1 << 30) | (1 << 14) | (0x5 << 10) | (1 << 3) | 0x7;
+#endif
 
 	/* FIFO map lives in dev_soft_init(), including dedicated EP1 TX. */
 	dev_soft_init();
 
+#if defined(CONFIG_SAMSUNG_SC03E)
+	sc03e_muic_route_ap_usb();
+#endif
 	/* One-shot connect: drop + re-raise the pullup so the host issues
 	 * a fresh enumeration against our already-configured EPs. */
 	DCTL |= DCTL_SFTDISCON;
@@ -1510,6 +1679,11 @@ int usbcdc4210_init(void)
 		usbcdc_poll();
 		if (configured && (!charge_identity || !charge_ep0_inflight))
 			break;
+#if defined(CONFIG_SAMSUNG_SC03E)
+		/* ~10 us pace gives ~600 ms window for Linux 100 ms USB attach debounce
+		 * and High-Speed SET_CONFIGURATION without stalling unplugged boots. */
+		udelay(10);
+#endif
 		if ((i & 0x3fff) == 0x2000)
 			usbcdc_printk(KERN_INFO, "usbcdc: poll i=%d gints=%08x req%d\n"
 				"  i0=%08x o0=%08x ictl=%08x octl=%08x\n"
