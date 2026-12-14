@@ -12,7 +12,7 @@ Companion ARMv7 bootstrap loader for [xnu-SC03E](../xnu-SC03E), bringing the NTT
 ## Build
 
 ```sh
-python3 scripts/build-sc03e.py --xnu ../xnu-SC03E --jobs 6 --mali-gl-shim --perf-strip --input-test
+python3 scripts/build-sc03e.py --xnu ../xnu-SC03E --jobs 6 --perf-strip --input-test --archives
 ```
 
 Outputs `out/zImage`, `out/boot.img`, `out/mach_kernel`, `out/mach_kernel.sys`, `out/assym.s`, and `out/manifest.json` (plus `out/boot.tar` / `out/zImage.tar` with `--archives`).

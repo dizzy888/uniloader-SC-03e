@@ -67,9 +67,7 @@ class CdcSession:
     def __init__(self, port: str, log_file=None):
         self.port = port
         self.fd = open_cdc_raw(port)
-        self.seq = int(time.time()) & 0xFFFF
-        if self.seq == 0:
-            self.seq = 1
+        self.seq = 0x70000000 | ((int(time.time() * 100)) & 0x0FFFFFFF)
         self.line = bytearray()
         self.console_lines = []
         self.log_file = log_file
@@ -105,13 +103,32 @@ class CdcSession:
                     self.line.append(b)
         return out
 
+    def write_all(self, data: bytes, timeout: float = 5.0) -> None:
+        view = memoryview(data)
+        sent = 0
+        deadline = time.monotonic() + timeout
+        while sent < len(view):
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise TimeoutError(f"Timeout writing {len(view)} bytes to {self.port}")
+            _, w, _ = select.select([], [self.fd], [], min(0.2, rem))
+            if not w:
+                continue
+            try:
+                n = os.write(self.fd, view[sent:])
+                if n > 0:
+                    sent += n
+            except BlockingIOError:
+                continue
+
     def command(self, verb: str, timeout: float = 8.0) -> tuple[str, bytes]:
         self.seq = (self.seq + 1) & 0xFFFFFFFF
         if self.seq == 0:
             self.seq = 1
         seq = self.seq
         wire = f"I9CTL1 {seq:08x} {verb}\n".encode("ascii")
-        os.write(self.fd, wire)
+        time.sleep(0.05)
+        self.write_all(wire, timeout=min(5.0, timeout))
         prefix = f"I9CTL1 {seq:08x} ".encode("ascii")
         deadline = time.monotonic() + timeout
         reply = None
@@ -168,11 +185,11 @@ def decode_rle16(payload: bytes, expected_pixels: int) -> bytes:
     out = bytearray()
     pos = 0
     n = len(payload)
-    while pos < n and len(out) < expected_pixels * 3:
-        hdr = payload[pos]
-        pos += 1
-        if hdr & 0x80:
-            run = (hdr & 0x7F) + 1
+    while pos + 2 <= n and len(out) < expected_pixels * 3:
+        hdr = payload[pos] | (payload[pos + 1] << 8)
+        pos += 2
+        if hdr & 0x8000:
+            run = (hdr & 0x7FFF) + 1
             if pos + 2 > n:
                 break
             px = payload[pos] | (payload[pos + 1] << 8)
