@@ -75,8 +75,13 @@ def main():
         "--display-scale",
         type=int,
         choices=(1, 2),
-        default=2,
-        help="DeviceTree /chosen/display-scale uint32 value (default 2 for 720x1280 @2x)",
+        default=None,
+        help="DeviceTree /chosen/display-scale uint32 value (default 2 for 720x1280 @2x, auto 1 with --canvas-360)",
+    )
+    parser.add_argument(
+        "--canvas-360",
+        action="store_true",
+        help="Use 360x640 @1x logical canvas with 2x2 dirty-row upscaling to 720x1280 (appends sc03ecanvas360=1, sets display-scale=1)",
     )
     parser.add_argument("--mali-267", action="store_true", help="Append i9100mali267=1")
     parser.add_argument("--mali-gl-shim", action="store_true", help="Append mali_gl_shim=1")
@@ -120,9 +125,15 @@ def main():
     if kernel_identity(symbols) != identity:
         parser.error("Kernel and unstripped symbols have different identities")
 
+    if args.canvas_360 and args.display_scale == 2:
+        parser.error("--canvas-360 conflicts with --display-scale 2")
+    effective_display_scale = args.display_scale if args.display_scale is not None else (1 if args.canvas_360 else 2)
+
     build_tag = hashlib.sha256(kernel.read_bytes()).hexdigest()[:16]
     extra_tokens = [tok for tok in args.extra_cmdline.split() if tok]
     extra_tokens.append(f"_i9100build={build_tag}")
+    if args.canvas_360:
+        extra_tokens.append("sc03ecanvas360=1")
     if args.mali_267:
         extra_tokens.append("i9100mali267=1")
     if args.mali_gl_shim:
@@ -168,7 +179,7 @@ def main():
         sys.executable,
         helpers / "prepare-payloads.py",
         "--display-scale",
-        str(args.display_scale),
+        str(effective_display_scale),
         loader / "blob",
         cwd=loader,
     )
