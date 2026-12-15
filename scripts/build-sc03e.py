@@ -89,6 +89,16 @@ def main():
     parser.add_argument("--l2-cache", action="store_true", help="Append i9100l2cache=1")
     parser.add_argument("--perf-strip", action="store_true", help="Append i9100perf=1")
     parser.add_argument("--input-test", action="store_true", help="Append i9100inputtest=1")
+    parser.add_argument(
+        "--aks-development",
+        action="store_true",
+        help="Append i9100aksdev=1 for explicit AppleKeyStore unlocked development state",
+    )
+    parser.add_argument(
+        "--setup-dev-finish",
+        action="store_true",
+        help="Append i9100setupdevfinish=1 so UUID-matched Setup completes via its native _finishBuddy path into SpringBoard",
+    )
     parser.add_argument("--smp-stage", type=int, choices=(0, 1, 2, 3, 4), default=0)
     parser.add_argument("--stock-boot", type=Path, default=None, help="Stock SC-03E boot.img to supply S-Boot ramdisk")
     parser.add_argument("--layout-recovery", type=Path, default=None, help="Stock SC-03E recovery.img for header layout")
@@ -146,6 +156,10 @@ def main():
         extra_tokens.append("i9100perf=1")
     if args.input_test:
         extra_tokens.append("i9100inputtest=1")
+    if args.aks_development:
+        extra_tokens.append("i9100aksdev=1")
+    if args.setup_dev_finish:
+        extra_tokens.append("i9100setupdevfinish=1")
     if args.smp_stage:
         extra_tokens.append(f"i9100smp={args.smp_stage}")
     effective_extra_cmdline = " ".join(extra_tokens)
